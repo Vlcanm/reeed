@@ -1,0 +1,1520 @@
+<!DOCTYPE html
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>REDEEM // コード引き換え＆景品管理システム</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Canvas Confetti (紙吹雪演出用) -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <!-- QRCode.js (QRコード生成用) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Firebase SDK (別端末・別ブラウザ同期用) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            dark: {
+              900: '#0a0a0f',
+              800: '#13131f',
+              700: '#1c1c2e',
+              600: '#2a2a42',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #0a0a0f;
+      background-image: 
+        radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
+        radial-gradient(at 100% 100%, rgba(236, 72, 153, 0.15) 0px, transparent 50%);
+      background-attachment: fixed;
+      color: #f8fafc;
+    }
+
+    /* カード出現アニメーション */
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.6) translateY(30px) rotateX(15deg); filter: blur(8px); }
+      70% { opacity: 1; transform: scale(1.04) translateY(-5px) rotateX(0deg); filter: blur(0); }
+      100% { opacity: 1; transform: scale(1) translateY(0) rotateX(0deg); filter: blur(0); }
+    }
+    .animate-pop-in {
+      animation: popIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* シェイクアニメーション（エラー時） */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .animate-shake {
+      animation: shake 0.4s ease-in-out;
+    }
+
+    /* カード共通グロー効果 */
+    .card-glow { border-color: #4f46e5; box-shadow: 0 0 28px rgba(79, 70, 229, 0.35); }
+
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #13131f; }
+    ::-webkit-scrollbar-thumb { background: #2a2a42; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #4f46e5; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased">
+
+  <!-- ヘッダー -->
+  <header class="sticky top-0 z-40 backdrop-blur-md bg-dark-900/80 border-b border-dark-600/60">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+          <i class="fa-solid fa-gift text-white text-lg"></i>
+        </div>
+        <div>
+          <h1 class="font-extrabold text-lg tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">
+            REDEEM CENTER
+          </h1>
+          <p class="text-[11px] text-slate-400 font-mono">SERIAL CODE & REWARD SYSTEM</p>
+        </div>
+      </div>
+
+      <!-- ナビゲーションタブ -->
+      <div class="flex items-center gap-2 w-full sm:w-auto">
+        <nav class="flex bg-dark-800 p-1 rounded-xl border border-dark-600 flex-1 sm:flex-none overflow-x-auto">
+          <button onclick="switchTab('redeem')" id="tab-redeem" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow whitespace-nowrap">
+            <i class="fa-solid fa-ticket"></i>
+            <span>引き換え</span>
+          </button>
+          <button onclick="switchTab('public')" id="tab-public" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap">
+            <i class="fa-solid fa-qrcode"></i>
+            <span>公開一覧</span>
+            <span id="public-count" class="text-xs px-1.5 py-0.5 rounded-full bg-dark-600 text-slate-300">0</span>
+          </button>
+          <button onclick="switchTab('order')" id="tab-order" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap">
+            <i class="fa-solid fa-cart-plus"></i>
+            <span>注文</span>
+          </button>
+          <button onclick="switchTab('delivery')" id="tab-delivery" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap">
+            <i class="fa-solid fa-truck-fast"></i>
+            <span>配達</span>
+            <span id="delivery-count" class="text-xs px-1.5 py-0.5 rounded-full bg-dark-600 text-slate-300">0</span>
+          </button>
+          <button onclick="switchTab('inventory')" id="tab-inventory" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap">
+            <i class="fa-solid fa-box-open"></i>
+            <span>コレクション</span>
+            <span id="inv-count" class="text-xs px-1.5 py-0.5 rounded-full bg-dark-600 text-slate-300">0</span>
+          </button>
+          <button onclick="switchTab('admin')" id="tab-admin" class="flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap">
+            <i class="fa-solid fa-sliders"></i>
+            <span>管理・発行</span>
+          </button>
+        </nav>
+        <!-- 効果音ミュート切替ボタン -->
+        <button id="mute-btn" onclick="toggleMute()" title="効果音 ON/OFF" class="p-2.5 rounded-xl bg-dark-800 border border-dark-600 text-slate-300 hover:text-white hover:border-indigo-500 transition-all shrink-0">
+          <i id="mute-icon" class="fa-solid fa-volume-high"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
+
+    <!-- ==================== 1. コード引き換えタブ ==================== -->
+    <section id="view-redeem" class="space-y-8">
+      <div class="max-w-xl mx-auto mt-4 sm:mt-10">
+        <div class="bg-dark-800/90 border border-dark-600 rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden">
+          <!-- 装飾光 -->
+          <div class="absolute -top-24 -right-24 w-48 h-48 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
+          <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-pink-500/20 rounded-full blur-3xl pointer-events-none"></div>
+
+          <div class="text-center mb-8 relative">
+            <span class="inline-block px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold tracking-wider mb-3">
+              SERIAL CODE INPUT
+            </span>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">コードを入力して景品を入手</h2>
+            <p class="text-slate-400 text-sm">発行された英数字または数字の引き換えコードを入力してください</p>
+          </div>
+
+          <!-- 入力フォーム -->
+          <form id="redeem-form" onsubmit="handleRedeem(event)" class="space-y-5 relative">
+            <div>
+              <div class="relative">
+                <input 
+                  type="text" 
+                  id="code-input" 
+                  placeholder="例: ABCD-1234-EFGH" 
+                  autocomplete="off"
+                  class="w-full bg-dark-900 border-2 border-dark-600 focus:border-indigo-500 rounded-2xl px-5 py-4 text-center font-mono text-xl sm:text-2xl font-bold tracking-widest text-white uppercase placeholder:text-slate-600 outline-none transition-all shadow-inner"
+                >
+                <button type="button" onclick="pasteCode()" title="貼り付け" class="absolute right-3 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-indigo-400 transition-colors">
+                  <i class="fa-regular fa-paste"></i>
+                </button>
+              </div>
+              <p id="redeem-error" class="text-rose-400 text-sm font-semibold mt-2 text-center hidden"></p>
+            </div>
+
+            <button 
+              type="submit" 
+              class="w-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:via-purple-500 hover:to-pink-500 text-white font-extrabold text-lg py-4 rounded-2xl shadow-lg shadow-indigo-600/30 transform active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+            >
+              <i class="fa-solid fa-wand-magic-sparkles"></i>
+              <span>入手する（引き換え）</span>
+            </button>
+          </form>
+
+          <!-- サンプルコードヒント -->
+          <div class="mt-8 pt-6 border-t border-dark-600/70">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-semibold text-slate-400"><i class="fa-regular fa-lightbulb mr-1 text-amber-400"></i>すぐ試せる未使用サンプルコード</span>
+              <span class="text-[11px] text-slate-500">クリックで入力</span>
+            </div>
+            <div id="sample-hints" class="flex flex-wrap gap-2">
+              <!-- JSで動的に描画 -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. 公開一覧タブ（コード＆QR） ==================== -->
+    <section id="view-public" class="hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-dark-800 border border-dark-600 p-5 rounded-2xl">
+        <div>
+          <h2 class="text-xl font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-earth-asia text-indigo-400"></i>
+            公開コード＆QR一覧
+          </h2>
+          <p class="text-sm text-slate-400 mt-1">「公開」に設定されているコードとQRコードを確認・読み取りできます</p>
+        </div>
+        <button onclick="switchTab('admin')" class="px-4 py-2 rounded-xl bg-dark-700 hover:bg-dark-600 text-slate-200 border border-dark-600 text-sm font-semibold transition-all self-start sm:self-auto">
+          <i class="fa-solid fa-sliders mr-1"></i>公開設定を編集
+        </button>
+      </div>
+
+      <div id="public-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- JSで動的に描画 -->
+      </div>
+
+      <div id="public-empty" class="hidden text-center py-20 bg-dark-800/50 border border-dashed border-dark-600 rounded-3xl">
+        <div class="text-5xl mb-4 opacity-40">🔒</div>
+        <h3 class="text-lg font-bold text-slate-300">公開されているコードはありません</h3>
+        <p class="text-sm text-slate-500 mt-1 mb-5">「管理・発行」タブでコードを公開に設定するとここに表示されます。</p>
+        <button onclick="switchTab('admin')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors">
+          管理・発行画面へ行く
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 2.5 注文タブ ==================== -->
+    <section id="view-order" class="hidden space-y-6">
+      <div class="max-w-xl mx-auto mt-4">
+        <div class="bg-dark-800/90 border border-dark-600 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+          <div class="absolute -top-20 -right-20 w-44 h-44 bg-amber-500/15 rounded-full blur-3xl pointer-events-none"></div>
+          <div class="text-center mb-6 relative">
+            <span class="inline-block px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold tracking-wider mb-2">
+              NEW ORDER
+            </span>
+            <h2 class="text-2xl font-extrabold text-white mb-1">新しく注文する</h2>
+            <p class="text-slate-400 text-sm">自由に名前を入力すると「公開一覧」に <strong class="text-amber-300">注文</strong> タグ付きで追加されます</p>
+          </div>
+
+          <form id="order-form" onsubmit="handleCreateOrder(event)" class="space-y-4 relative">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">注文する品物の名前 *</label>
+              <input type="text" id="order-name" required placeholder="例: 特製オムライス、アイスコーヒーなど" class="w-full bg-dark-900 border-2 border-dark-600 focus:border-amber-500 rounded-xl px-4 py-3 text-sm text-white outline-none transition-colors">
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1.5">アイコン（絵文字）</label>
+                <input type="text" id="order-icon" value="🛎️" placeholder="🛎️" class="w-full bg-dark-900 border border-dark-600 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none">
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1.5">希望・予定時間（分）</label>
+                <input type="number" id="order-eta" min="1" max="180" value="15" class="w-full bg-dark-900 border border-dark-600 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none">
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">メモ（任意）</label>
+              <textarea id="order-desc" rows="2" placeholder="受け取り場所や要望などがあれば入力してください" class="w-full bg-dark-900 border border-dark-600 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none resize-none"></textarea>
+            </div>
+
+            <button type="submit" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-dark-900 font-extrabold text-base py-3.5 rounded-2xl shadow-lg shadow-amber-500/20 transform active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+              <i class="fa-solid fa-bell-concierge"></i>
+              <span>注文を送信する</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2.6 配達タブ ==================== -->
+    <section id="view-delivery" class="hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-dark-800 border border-dark-600 p-5 rounded-2xl">
+        <div>
+          <h2 class="text-xl font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-truck-fast text-emerald-400"></i>
+            配達中リスト
+          </h2>
+          <p class="text-sm text-slate-400 mt-1">予定時間の設定・時間追加ができます。QRコードか番号を引き換え画面で入力すると配達完了（削除）になります。</p>
+        </div>
+        <button onclick="switchTab('public')" class="px-4 py-2 rounded-xl bg-dark-700 hover:bg-dark-600 text-slate-200 border border-dark-600 text-sm font-semibold transition-all self-start sm:self-auto">
+          <i class="fa-solid fa-qrcode mr-1"></i>公開一覧を見る
+        </button>
+      </div>
+
+      <div id="delivery-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- JSで動的に描画 -->
+      </div>
+
+      <div id="delivery-empty" class="hidden text-center py-20 bg-dark-800/50 border border-dashed border-dark-600 rounded-3xl">
+        <div class="text-5xl mb-4 opacity-40">🛵</div>
+        <h3 class="text-lg font-bold text-slate-300">現在配達中の注文はありません</h3>
+        <p class="text-sm text-slate-500 mt-1 mb-5">「公開一覧」で注文の「受け入れる」ボタンを押すとここに表示されます。</p>
+        <button onclick="switchTab('order')" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-dark-900 font-bold text-sm transition-colors">
+          注文を作成する
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 3. コレクションタブ ==================== -->
+    <section id="view-inventory" class="hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-dark-800 border border-dark-600 p-5 rounded-2xl">
+        <div>
+          <h2 class="text-xl font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-trophy text-amber-400"></i>
+            入手済みコレクション
+          </h2>
+          <p class="text-sm text-slate-400 mt-1">引き換えに成功したアイテムが自動保存されます（ブラウザ保存）</p>
+        </div>
+        <button onclick="clearInventory()" class="px-4 py-2 rounded-xl bg-dark-700 hover:bg-rose-500/20 text-slate-300 hover:text-rose-400 border border-dark-600 hover:border-rose-500/40 text-sm font-semibold transition-all self-start sm:self-auto">
+          <i class="fa-solid fa-trash-can mr-1"></i>履歴をクリア
+        </button>
+      </div>
+
+      <div id="inventory-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- JSで動的に描画 -->
+      </div>
+
+      <div id="inventory-empty" class="hidden text-center py-20 bg-dark-800/50 border border-dashed border-dark-600 rounded-3xl">
+        <div class="text-5xl mb-4 opacity-40">📦</div>
+        <h3 class="text-lg font-bold text-slate-300">まだ入手したアイテムがありません</h3>
+        <p class="text-sm text-slate-500 mt-1 mb-5">「引き換え」タブからコードを入力して景品をゲットしよう！</p>
+        <button onclick="switchTab('redeem')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors">
+          引き換え画面へ行く
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 3. 管理・コード発行タブ ==================== -->
+    <section id="view-admin" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- 左側：景品登録＆コード発行フォーム -->
+        <div class="lg:col-span-5 space-y-6">
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-6 shadow-xl">
+            <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
+              <i class="fa-solid fa-plus-circle text-indigo-400"></i>
+              景品設定 ＆ コード自動生成
+            </h2>
+
+            <form id="generate-form" onsubmit="handleGenerate(event)" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1.5">景品・アイテム名 *</label>
+                <input type="text" id="item-name" required placeholder="例: 伝説の金のチケット" class="w-full bg-dark-900 border border-dark-600 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none">
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1.5">アイコン（絵文字 or 画像URL）</label>
+                <input type="text" id="item-icon" placeholder="🎁 または https://..." value="🎁" class="w-full bg-dark-900 border border-dark-600 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none">
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1.5">説明文</label>
+                <textarea id="item-desc" rows="2" placeholder="アイテムの効果や景品の受け取り方法など" class="w-full bg-dark-900 border border-dark-600 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none resize-none"></textarea>
+              </div>
+
+              <div class="pt-3 border-t border-dark-600/70 grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-400 mb-1.5">コード形式</label>
+                  <select id="code-format" class="w-full bg-dark-900 border border-dark-600 focus:border-indigo-500 rounded-xl px-3 py-2.5 text-sm text-white outline-none">
+                    <option value="alpha12">英数字 12桁 (XXXX-XXXX-XXXX)</option>
+                    <option value="alpha8">英数字 8桁 (XXXX-XXXX)</option>
+                    <option value="num8">数字のみ 8桁 (12345678)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-400 mb-1.5">発行数（一括生成）</label>
+                  <select id="code-count" class="w-full bg-dark-900 border border-dark-600 focus:border-indigo-500 rounded-xl px-3 py-2.5 text-sm text-white outline-none">
+                    <option value="1">1個</option>
+                    <option value="3">3個</option>
+                    <option value="5">5個</option>
+                    <option value="10">10個</option>
+                  </select>
+                </div>
+              </div>
+
+              <label class="flex items-center gap-3 p-3 rounded-xl bg-dark-900 border border-dark-600 cursor-pointer hover:border-indigo-500/60 transition-colors">
+                <input type="checkbox" id="item-public" checked class="w-4 h-4 accent-indigo-600 rounded">
+                <div>
+                  <span class="block text-sm font-semibold text-white">公開一覧タブに表示する</span>
+                  <span class="block text-[11px] text-slate-400">チェックを外すと非公開になり、一覧には出ません</span>
+                </div>
+              </label>
+
+              <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 rounded-xl shadow-lg shadow-indigo-600/20 transition-all flex items-center justify-center gap-2">
+                <i class="fa-solid fa-bolt"></i>
+                <span>ランダムコードを発行する</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- 右側：発行済みコード一覧 -->
+        <div class="lg:col-span-7">
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-6 shadow-xl flex flex-col h-full">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                  <i class="fa-solid fa-list-check text-pink-400"></i>
+                  発行済みコード一覧
+                  <span id="total-codes-badge" class="text-xs px-2 py-0.5 rounded-full bg-dark-600 text-slate-300 font-mono">0</span>
+                </h2>
+              </div>
+              <button onclick="resetAllSamples()" class="text-xs px-3 py-1.5 rounded-lg bg-dark-700 hover:bg-dark-600 text-slate-300 border border-dark-600 transition-colors">
+                <i class="fa-solid fa-rotate-left mr-1"></i>初期サンプル復元
+              </button>
+            </div>
+
+            <div class="overflow-x-auto flex-1">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-dark-600 text-xs text-slate-400 uppercase">
+                    <th class="py-3 px-2">コード</th>
+                    <th class="py-3 px-2">景品</th>
+                    <th class="py-3 px-2">公開</th>
+                    <th class="py-3 px-2">状態</th>
+                    <th class="py-3 px-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="codes-table-body" class="divide-y divide-dark-600/50 text-sm">
+                  <!-- JSで動的に描画 -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 引き換え成功モーダル（景品カード演出） ==================== -->
+  <div id="reward-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div id="reward-card" class="w-full max-w-md bg-dark-800 border-2 card-glow rounded-3xl p-8 text-center relative overflow-hidden">
+      <!-- 背景光 -->
+      <div class="absolute inset-0 bg-indigo-500 opacity-15 pointer-events-none"></div>
+
+      <div id="modal-icon-container" class="w-28 h-28 mx-auto mb-5 rounded-2xl bg-dark-900 border border-dark-600 flex items-center justify-center text-6xl shadow-inner overflow-hidden relative">
+        🎁
+      </div>
+
+      <h3 class="text-xs text-indigo-300 font-semibold tracking-wider uppercase mb-1 relative">GET ITEM</h3>
+      <h2 id="modal-item-name" class="text-2xl sm:text-3xl font-extrabold text-white mb-3 relative">アイテム名</h2>
+      <p id="modal-item-desc" class="text-slate-300 text-sm leading-relaxed mb-6 relative">説明文がここに入ります。</p>
+
+      <div class="bg-dark-900/80 border border-dark-600 rounded-xl px-4 py-2 mb-6 inline-block relative">
+        <span class="text-[11px] text-slate-500 block">使用コード</span>
+        <span id="modal-used-code" class="font-mono text-sm text-indigo-300 font-bold">XXXX-XXXX</span>
+      </div>
+
+      <button onclick="closeRewardModal()" class="relative w-full bg-white text-dark-900 hover:bg-slate-200 font-extrabold py-3.5 rounded-2xl shadow-lg transition-all transform active:scale-95">
+        受け取る（閉じる）
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== QRコード表示モーダル ==================== -->
+  <div id="qr-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm" onclick="if(event.target === this) closeQRModal()">
+    <div class="w-full max-w-sm bg-dark-800 border border-dark-600 rounded-3xl p-6 text-center shadow-2xl relative animate-pop-in">
+      <button onclick="closeQRModal()" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-dark-700 hover:bg-dark-600 text-slate-400 hover:text-white flex items-center justify-center transition-colors">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+
+      <div class="mb-4">
+        <span class="inline-block px-3 py-0.5 rounded-full text-[10px] font-extrabold tracking-widest uppercase mb-2 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">QR CODE</span>
+        <h3 id="qr-item-name" class="text-lg font-extrabold text-white truncate px-4">景品名</h3>
+        <p id="qr-code-text" class="font-mono text-xs text-indigo-300 font-bold mt-0.5">XXXX-XXXX-XXXX</p>
+      </div>
+
+      <!-- モード切替トグル（URL付き / コードのみ） -->
+      <div class="inline-flex bg-dark-900 p-1 rounded-xl border border-dark-600 mb-4">
+        <button id="qr-mode-url" onclick="setQRMode('url')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-indigo-600 text-white">
+          <i class="fa-solid fa-link mr-1"></i>URL付き
+        </button>
+        <button id="qr-mode-code" onclick="setQRMode('code')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white">
+          <i class="fa-solid fa-font mr-1"></i>コードのみ
+        </button>
+      </div>
+
+      <!-- QRコード描画エリア -->
+      <div class="bg-white p-4 rounded-2xl inline-flex items-center justify-center shadow-inner mb-3 mx-auto">
+        <div id="qrcode-canvas-container"></div>
+      </div>
+
+      <p id="qr-caption" class="text-[11px] text-slate-400 mb-5 break-all px-2 line-clamp-2"></p>
+
+      <!-- 操作ボタン -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="downloadQRImage()" class="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-xs py-3 rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5">
+          <i class="fa-solid fa-download"></i>
+          <span>画像を保存 (PNG)</span>
+        </button>
+        <button onclick="copyQRUrl()" class="bg-dark-700 hover:bg-dark-600 border border-dark-600 text-white font-bold text-xs py-3 rounded-xl transition-all flex items-center justify-center gap-1.5">
+          <i class="fa-regular fa-copy"></i>
+          <span>URLをコピー</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none bg-dark-700 border border-dark-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-sm font-semibold">
+    <i id="toast-icon" class="fa-solid fa-check-circle text-emerald-400"></i>
+    <span id="toast-msg">通知メッセージ</span>
+  </div>
+
+  <script>
+    // ==========================================
+    // データ構造 & 初期設定
+    // ==========================================
+    // QRコードの基準URL（GitHub Pages公開URL）
+    const PUBLIC_BASE_URL = 'https://vlcanm.github.io/reeed/';
+
+    // 別端末・別ブラウザでリアルタイム同期するためのFirebase設定
+    // Firebaseコンソールで作成したプロジェクトの firebaseConfig に差し替えると全端末で共有されます
+    const FIREBASE_CONFIG = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT_ID.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+    let db = null;
+    let isCloudEnabled = false;
+
+    const STORAGE_KEY_CODES = 'redeem_sys_codes_v2';
+    const STORAGE_KEY_INV = 'redeem_sys_inventory_v2';
+
+    const CONFETTI_COLORS = ['#6366f1', '#a855f7', '#ec4899', '#38bdf8', '#f59e0b'];
+
+    const INITIAL_SAMPLES = [
+      {
+        code: 'GOLD-7777-SSR1',
+        name: 'ゴールデンチケット',
+        icon: '🎫',
+        desc: 'どんな願いも1つだけ叶うかもしれない、特別な引き換えチケット！',
+        isPublic: true,
+        used: false,
+        usedAt: null
+      },
+      {
+        code: 'STAR-2026-SR01',
+        name: '星空のクリスタルソード',
+        icon: '🗡️',
+        desc: '夜空の輝きを閉じ込めた美しい剣。装備すると気分が上がる。',
+        isPublic: true,
+        used: false,
+        usedAt: null
+      },
+      {
+        code: 'COFFEE-100-R',
+        name: 'プレミアム珈琲ギフト',
+        icon: '☕',
+        desc: 'ほっと一息つける特選スペシャルティコーヒーのデジタルギフト。',
+        isPublic: false,
+        used: false,
+        usedAt: null
+      },
+      {
+        code: '12345678',
+        name: 'ラッキー回復ポーション',
+        icon: '🧪',
+        desc: '今日の疲れを少しだけ癒やしてくれる不思議なドリンク。',
+        isPublic: true,
+        used: false,
+        usedAt: null
+      }
+    ];
+
+    let codes = [];
+    let inventory = [];
+    let isMuted = false;
+    let currentQRItem = null;
+    let currentQRMode = 'url'; // 'url' | 'code'
+
+    // 初期化
+    window.addEventListener('DOMContentLoaded', () => {
+      initCloudSync();
+      loadData();
+      renderAll();
+      checkURLCodeParameter();
+    });
+
+    function initCloudSync() {
+      try {
+        if (typeof firebase !== 'undefined' && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== 'YOUR_API_KEY') {
+          if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+          db = firebase.firestore();
+          isCloudEnabled = true;
+
+          // 公開コード・注文・配達データを全端末でリアルタイム受信
+          db.collection('redeecode_items').onSnapshot((snapshot) => {
+            const remoteCodes = [];
+            snapshot.forEach(doc => remoteCodes.push(doc.data()));
+            codes = remoteCodes;
+            localStorage.setItem(STORAGE_KEY_CODES, JSON.stringify(codes));
+            renderAll();
+          }, (err) => {
+            console.warn('Firestore sync error:', err);
+          });
+        }
+      } catch (e) {
+        isCloudEnabled = false;
+      }
+    }
+
+    function loadData() {
+      try {
+        const savedCodes = localStorage.getItem(STORAGE_KEY_CODES);
+        const savedInv = localStorage.getItem(STORAGE_KEY_INV);
+        if (savedCodes) {
+          codes = JSON.parse(savedCodes);
+        } else {
+          codes = JSON.parse(JSON.stringify(INITIAL_SAMPLES));
+          saveCodes();
+        }
+        inventory = savedInv ? JSON.parse(savedInv) : [];
+      } catch (e) {
+        codes = JSON.parse(JSON.stringify(INITIAL_SAMPLES));
+        inventory = [];
+      }
+    }
+
+    function saveCodes() {
+      localStorage.setItem(STORAGE_KEY_CODES, JSON.stringify(codes));
+      if (isCloudEnabled && db) {
+        const colRef = db.collection('redeecode_items');
+        codes.forEach(item => {
+          if (item && item.code) {
+            colRef.doc(item.code).set(item).catch(() => {});
+          }
+        });
+      }
+    }
+
+    function saveInventory() {
+      localStorage.setItem(STORAGE_KEY_INV, JSON.stringify(inventory));
+    }
+
+    // ==========================================
+    // 効果音 (Web Audio API)
+    // ==========================================
+    function toggleMute() {
+      isMuted = !isMuted;
+      const icon = document.getElementById('mute-icon');
+      icon.className = isMuted ? 'fa-solid fa-volume-xmark text-rose-400' : 'fa-solid fa-volume-high';
+      showToast(isMuted ? '効果音をミュートしました' : '効果音をONにしました');
+    }
+
+    function playSound(type) {
+      if (isMuted) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+
+        if (type === 'click') {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(660, now);
+          osc.frequency.exponentialRampToValueAtTime(440, now + 0.06);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.06);
+        } else if (type === 'error') {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(180, now);
+          osc.frequency.linearRampToValueAtTime(110, now + 0.18);
+          gain.gain.setValueAtTime(0.1, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.18);
+        } else if (type === 'success') {
+          const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+          notes.forEach((freq, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.08);
+            gain.gain.setValueAtTime(0.12, now + i * 0.08);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.4);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + i * 0.08);
+            osc.stop(now + i * 0.08 + 0.4);
+          });
+        }
+      } catch (e) {
+        // 音声再生非対応環境は無視
+      }
+    }
+
+    // ==========================================
+    // タブ切り替え
+    // ==========================================
+    function switchTab(tab) {
+      playSound('click');
+      ['redeem', 'public', 'order', 'delivery', 'inventory', 'admin'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`tab-${t}`);
+        if (t === tab) {
+          btn.className = 'flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow whitespace-nowrap';
+        } else {
+          btn.className = 'flex-1 sm:flex-none px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 flex items-center justify-center gap-1.5 text-slate-400 hover:text-white whitespace-nowrap';
+        }
+      });
+    }
+
+    // ==========================================
+    // 注文・配達システム処理
+    // ==========================================
+    function handleCreateOrder(e) {
+      e.preventDefault();
+      const name = document.getElementById('order-name').value.trim();
+      const icon = document.getElementById('order-icon').value.trim() || '🛎️';
+      const desc = document.getElementById('order-desc').value.trim();
+      const etaMinutes = Math.max(1, parseInt(document.getElementById('order-eta').value, 10) || 15);
+
+      if (!name) return;
+
+      let newCode;
+      do {
+        newCode = 'ORD-' + generateRandomCode('num8').slice(0, 6);
+      } while (codes.some(c => c.code === newCode));
+
+      codes.unshift({
+        code: newCode,
+        name,
+        icon,
+        desc: desc || '注文アイテム',
+        isPublic: true,
+        isOrder: true,
+        deliveryStatus: 'pending', // 'pending' | 'accepted'
+        etaMinutes: etaMinutes,
+        etaTarget: null,
+        used: false,
+        usedAt: null
+      });
+
+      saveCodes();
+      renderAll();
+      playSound('click');
+      showToast(`「${name}」を注文しました！公開一覧に追加されました。`);
+      document.getElementById('order-name').value = '';
+      document.getElementById('order-desc').value = '';
+      switchTab('public');
+    }
+
+    function acceptOrder(code) {
+      const target = codes.find(c => c.code === code);
+      if (!target) return;
+      target.isOrder = true;
+      target.deliveryStatus = 'accepted';
+      const mins = target.etaMinutes || 15;
+      target.etaMinutes = mins;
+      target.etaTarget = Date.now() + mins * 60 * 1000;
+      saveCodes();
+      renderAll();
+      playSound('success');
+      showToast(`「${target.name}」を受け入れました！配達画面へ移動します。`);
+      switchTab('delivery');
+    }
+
+    function addDeliveryTime(code, minutes) {
+      const target = codes.find(c => c.code === code);
+      if (!target) return;
+      const baseTime = (target.etaTarget && target.etaTarget > Date.now()) ? target.etaTarget : Date.now();
+      target.etaTarget = baseTime + minutes * 60 * 1000;
+      target.etaMinutes = (target.etaMinutes || 0) + minutes;
+      saveCodes();
+      renderDeliveryGrid();
+      playSound('click');
+      showToast(`予定時間を +${minutes}分 追加しました！`);
+    }
+
+    function setCustomDeliveryTime(code) {
+      const input = document.getElementById(`eta-input-${code}`);
+      if (!input) return;
+      const mins = Math.max(1, parseInt(input.value, 10) || 15);
+      const target = codes.find(c => c.code === code);
+      if (!target) return;
+      target.etaMinutes = mins;
+      target.etaTarget = Date.now() + mins * 60 * 1000;
+      saveCodes();
+      renderDeliveryGrid();
+      playSound('click');
+      showToast(`配達予定時間を ${mins}分 に設定しました！`);
+    }
+
+    function formatRemainingTime(etaTarget) {
+      if (!etaTarget) return '未設定';
+      const diffSec = Math.floor((etaTarget - Date.now()) / 1000);
+      if (diffSec <= 0) return 'まもなく到着 / 時間超過';
+      const m = Math.floor(diffSec / 60);
+      const s = diffSec % 60;
+      return `残り ${m}分 ${String(s).padStart(2, '0')}秒`;
+    }
+
+    // 1秒ごとに配達画面のカウントダウン表示を更新
+    setInterval(() => {
+      document.querySelectorAll('[data-eta-target]').forEach(el => {
+        const target = Number(el.getAttribute('data-eta-target'));
+        el.textContent = formatRemainingTime(target);
+      });
+    }, 1000);
+
+    // ==========================================
+    // コード引き換え処理
+    // ==========================================
+    function handleRedeem(e) {
+      e.preventDefault();
+      const input = document.getElementById('code-input');
+      const errorEl = document.getElementById('redeem-error');
+      const rawCode = input.value.trim().toUpperCase();
+
+      errorEl.classList.add('hidden');
+      input.classList.remove('border-rose-500', 'animate-shake');
+
+      if (!rawCode) {
+        showError('コードを入力してください。');
+        return;
+      }
+
+      const found = codes.find(c => c.code.toUpperCase() === rawCode);
+
+      if (!found) {
+        showError('無効なコードです。入力内容をご確認ください。');
+        return;
+      }
+
+      if (found.used) {
+        showError('このコードはすでに使用済みです。');
+        return;
+      }
+
+      // 引き換え成功
+      const nowStr = new Date().toLocaleString('ja-JP');
+      found.used = true;
+      found.usedAt = nowStr;
+
+      inventory.unshift({
+        id: Date.now(),
+        code: found.code,
+        name: found.name,
+        icon: found.icon,
+        desc: found.desc,
+        acquiredAt: nowStr
+      });
+      saveInventory();
+
+      // 注文（配達対象）の場合は完了後に一覧から削除する
+      if (found.isOrder) {
+        codes = codes.filter(c => c.code !== found.code);
+      }
+      saveCodes();
+
+      input.value = '';
+      renderAll();
+      showRewardModal(found);
+      playSound('success');
+      triggerConfetti();
+    }
+
+    function showError(msg) {
+      const input = document.getElementById('code-input');
+      const errorEl = document.getElementById('redeem-error');
+      errorEl.textContent = msg;
+      errorEl.classList.remove('hidden');
+      input.classList.add('border-rose-500', 'animate-shake');
+      playSound('error');
+      setTimeout(() => input.classList.remove('animate-shake'), 400);
+    }
+
+    function showRewardModal(item) {
+      const modal = document.getElementById('reward-modal');
+      const card = document.getElementById('reward-card');
+      const iconBox = document.getElementById('modal-icon-container');
+
+      card.className = 'w-full max-w-md bg-dark-800 border-2 card-glow rounded-3xl p-8 text-center relative overflow-hidden animate-pop-in';
+      iconBox.innerHTML = renderIconHTML(item.icon, 'w-full h-full object-cover', 'text-6xl');
+      document.getElementById('modal-item-name').textContent = item.name;
+      document.getElementById('modal-item-desc').textContent = item.desc || '特別なアイテムです！';
+      document.getElementById('modal-used-code').textContent = item.code;
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeRewardModal() {
+      const modal = document.getElementById('reward-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function triggerConfetti() {
+      if (typeof confetti !== 'function') return;
+      confetti({
+        particleCount: 100,
+        spread: 80,
+        origin: { y: 0.6 },
+        colors: CONFETTI_COLORS,
+        zIndex: 60
+      });
+    }
+
+    function pasteCode() {
+      navigator.clipboard?.readText().then(text => {
+        if (text) document.getElementById('code-input').value = text.trim();
+      }).catch(() => showToast('クリップボードの読み取りが許可されていません', 'error'));
+    }
+
+    // ==========================================
+    // 管理画面：ランダムコード生成
+    // ==========================================
+    function generateRandomCode(format) {
+      const alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 読み間違いやすい0/O/1/Iを除外
+      const nums = '0123456789';
+      const pick = (chars, len) => Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+
+      if (format === 'alpha12') return `${pick(alpha, 4)}-${pick(alpha, 4)}-${pick(alpha, 4)}`;
+      if (format === 'alpha8') return `${pick(alpha, 4)}-${pick(alpha, 4)}`;
+      return pick(nums, 8);
+    }
+
+    function handleGenerate(e) {
+      e.preventDefault();
+      const name = document.getElementById('item-name').value.trim();
+      const icon = document.getElementById('item-icon').value.trim() || '🎁';
+      const desc = document.getElementById('item-desc').value.trim();
+      const format = document.getElementById('code-format').value;
+      const count = parseInt(document.getElementById('code-count').value, 10);
+      const isPublic = document.getElementById('item-public').checked;
+      let firstCreatedCode = null;
+
+      for (let i = 0; i < count; i++) {
+        let newCode;
+        do {
+          newCode = generateRandomCode(format);
+        } while (codes.some(c => c.code === newCode));
+
+        if (!firstCreatedCode) firstCreatedCode = newCode;
+
+        codes.unshift({
+          code: newCode,
+          name,
+          icon,
+          desc,
+          isPublic,
+          used: false,
+          usedAt: null
+        });
+      }
+
+      saveCodes();
+      renderAll();
+      playSound('click');
+      showToast(`${count}件のコードを${isPublic ? '公開' : '非公開'}で発行しました！`);
+      document.getElementById('item-name').value = '';
+      document.getElementById('item-desc').value = '';
+
+      // 1件のみ発行した場合はすぐにQRモーダルを開く導線として表示
+      if (count === 1 && firstCreatedCode) {
+        openQRModal(firstCreatedCode);
+      }
+    }
+
+    function toggleCodePublic(code) {
+      const target = codes.find(c => c.code === code);
+      if (!target) return;
+      target.isPublic = !target.isPublic;
+      saveCodes();
+      renderAll();
+      playSound('click');
+      showToast(`「${code}」を${target.isPublic ? '公開' : '非公開'}に変更しました`);
+    }
+
+    // ==========================================
+    // QRコード生成・表示・保存機能
+    // ==========================================
+    function checkURLCodeParameter() {
+      const params = new URLSearchParams(window.location.search);
+      let codeFromURL = params.get('code');
+
+      if (!codeFromURL && window.location.hash) {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        codeFromURL = hashParams.get('code');
+      }
+
+      if (codeFromURL) {
+        const cleanCode = codeFromURL.trim().toUpperCase();
+        switchTab('redeem');
+        fillCode(cleanCode);
+        showToast(`QRコード「${cleanCode}」を自動入力しました`);
+      }
+    }
+
+    function buildRedeemURL(code) {
+      return `${PUBLIC_BASE_URL}?code=${encodeURIComponent(code)}`;
+    }
+
+    function openQRModal(code) {
+      const item = codes.find(c => c.code === code);
+      if (!item) return;
+      playSound('click');
+      currentQRItem = item;
+      currentQRMode = 'url';
+
+      document.getElementById('qr-item-name').textContent = item.name;
+      document.getElementById('qr-code-text').textContent = item.code;
+
+      updateQRModeButtons();
+      renderQRCode();
+
+      const modal = document.getElementById('qr-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeQRModal() {
+      const modal = document.getElementById('qr-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function setQRMode(mode) {
+      if (currentQRMode === mode) return;
+      playSound('click');
+      currentQRMode = mode;
+      updateQRModeButtons();
+      renderQRCode();
+    }
+
+    function updateQRModeButtons() {
+      const urlBtn = document.getElementById('qr-mode-url');
+      const codeBtn = document.getElementById('qr-mode-code');
+      if (currentQRMode === 'url') {
+        urlBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-indigo-600 text-white';
+        codeBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white';
+      } else {
+        urlBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white';
+        codeBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-indigo-600 text-white';
+      }
+    }
+
+    function renderQRCode() {
+      if (!currentQRItem) return;
+      const container = document.getElementById('qrcode-canvas-container');
+      container.innerHTML = '';
+
+      const payload = currentQRMode === 'url'
+        ? buildRedeemURL(currentQRItem.code)
+        : currentQRItem.code;
+
+      document.getElementById('qr-caption').textContent = currentQRMode === 'url'
+        ? `アクセス先: ${payload}`
+        : `埋め込み文字列: ${payload}`;
+
+      try {
+        new QRCode(container, {
+          text: payload,
+          width: 192,
+          height: 192,
+          colorDark: '#0a0a0f',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.H
+        });
+      } catch (e) {
+        container.innerHTML = '<p class="text-xs text-rose-500 p-4">QR生成に失敗しました</p>';
+      }
+    }
+
+    function copyQRUrl() {
+      if (!currentQRItem) return;
+      const url = buildRedeemURL(currentQRItem.code);
+      copyText(url);
+    }
+
+    // QRコード＋景品名＋コード番号を描画したカード風PNGをダウンロード
+    function downloadQRImage() {
+      if (!currentQRItem) return;
+      const container = document.getElementById('qrcode-canvas-container');
+      const qrCanvas = container.querySelector('canvas');
+      if (!qrCanvas) {
+        showToast('QRコード画像の生成に失敗しました', 'error');
+        return;
+      }
+
+      const cardCanvas = document.createElement('canvas');
+      const width = 400;
+      const height = 500;
+      cardCanvas.width = width;
+      cardCanvas.height = height;
+      const ctx = cardCanvas.getContext('2d');
+
+      // 背景
+      ctx.fillStyle = '#13131f';
+      ctx.fillRect(0, 0, width, height);
+
+      // 外枠
+      ctx.strokeStyle = '#4f46e5';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(12, 12, width - 24, height - 24);
+
+      // 上部タイトル
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('REDEEM TICKET', width / 2, 52);
+
+      // レア度＆景品名
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(currentQRItem.name.slice(0, 16), width / 2, 88);
+
+      // QRコードの白背景ボックス
+      const boxSize = 240;
+      const boxX = (width - boxSize) / 2;
+      const boxY = 115;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(boxX, boxY, boxSize, boxSize);
+
+      // QR描画
+      ctx.drawImage(qrCanvas, boxX + 20, boxY + 20, 200, 200);
+
+      // コード番号
+      ctx.fillStyle = '#a5b4fc';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(currentQRItem.code, width / 2, 405);
+
+      // 下部案内
+      ctx.fillStyle = '#64748b';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('QRコードをスキャンしてアイテムを入手', width / 2, 440);
+
+      const link = document.createElement('a');
+      link.download = `QR_${currentQRItem.code}.png`;
+      link.href = cardCanvas.toDataURL('image/png');
+      link.click();
+
+      playSound('click');
+      showToast('QRコード画像を保存しました！');
+    }
+
+    function copyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(`「${text}」をコピーしました`);
+    }
+
+    function resetCodeStatus(code) {
+      const target = codes.find(c => c.code === code);
+      if (target) {
+        target.used = false;
+        target.usedAt = null;
+        saveCodes();
+        renderAll();
+        showToast(`「${code}」を未使用に戻しました`);
+      }
+    }
+
+    function deleteCode(code) {
+      codes = codes.filter(c => c.code !== code);
+      localStorage.setItem(STORAGE_KEY_CODES, JSON.stringify(codes));
+      if (isCloudEnabled && db) {
+        db.collection('redeecode_items').doc(code).delete().catch(() => {});
+      }
+      renderAll();
+      showToast('コードを削除しました');
+    }
+
+    function resetAllSamples() {
+      INITIAL_SAMPLES.forEach(sample => {
+        if (!codes.some(c => c.code === sample.code)) {
+          codes.push(JSON.parse(JSON.stringify(sample)));
+        }
+      });
+      saveCodes();
+      renderAll();
+      showToast('初期サンプルを復元しました');
+    }
+
+    function clearInventory() {
+      inventory = [];
+      saveInventory();
+      renderAll();
+      showToast('コレクション履歴をクリアしました');
+    }
+
+    // ==========================================
+    // 描画ユーティリティ
+    // ==========================================
+    function renderIconHTML(icon, imgClass, emojiClass) {
+      if (icon && (icon.startsWith('http://') || icon.startsWith('https://'))) {
+        return `<img src="${icon}" alt="item" class="${imgClass}" onerror="this.outerHTML='<span class=\\'${emojiClass}\\'>🎁</span>'">`;
+      }
+      return `<span class="${emojiClass}">${icon || '🎁'}</span>`;
+    }
+
+    function renderAll() {
+      renderSampleHints();
+      renderPublicGrid();
+      renderDeliveryGrid();
+      renderInventory();
+      renderAdminTable();
+      const publicCount = codes.filter(c => c.isPublic).length;
+      const deliveryCount = codes.filter(c => c.isOrder && c.deliveryStatus === 'accepted' && !c.used).length;
+      document.getElementById('public-count').textContent = publicCount;
+      document.getElementById('delivery-count').textContent = deliveryCount;
+      document.getElementById('inv-count').textContent = inventory.length;
+      document.getElementById('total-codes-badge').textContent = codes.length;
+    }
+
+    function renderDeliveryGrid() {
+      const grid = document.getElementById('delivery-grid');
+      const empty = document.getElementById('delivery-empty');
+      if (!grid || !empty) return;
+
+      const deliveries = codes.filter(c => c.isOrder && c.deliveryStatus === 'accepted' && !c.used);
+
+      if (deliveries.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      grid.innerHTML = deliveries.map((c, idx) => {
+        const targetTimeStr = c.etaTarget
+          ? new Date(c.etaTarget).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+          : '未設定';
+
+        return `
+          <div class="bg-dark-800 border-2 border-emerald-500/40 rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-lg">
+            <div>
+              <div class="flex items-start justify-between gap-2 mb-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-11 h-11 rounded-xl bg-dark-900 border border-dark-600 flex items-center justify-center shrink-0 overflow-hidden">
+                    ${renderIconHTML(c.icon, 'w-full h-full object-cover', 'text-2xl')}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">配達中</span>
+                      <h3 class="font-bold text-white text-sm truncate">${c.name}</h3>
+                    </div>
+                    <p class="font-mono text-xs text-indigo-300 font-bold mt-0.5">${c.code}</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 予定時間 & カウントダウン -->
+              <div class="bg-dark-900 border border-dark-600 rounded-xl p-3 mb-3 space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-slate-400">到着予定: <strong class="text-white">${targetTimeStr}</strong></span>
+                  <span class="font-mono font-bold text-amber-300" data-eta-target="${c.etaTarget || ''}">${formatRemainingTime(c.etaTarget)}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="addDeliveryTime('${c.code}', 5)" class="flex-1 py-1.5 rounded-lg bg-dark-700 hover:bg-amber-500/20 text-amber-300 border border-dark-600 text-[11px] font-bold transition-colors">+5分</button>
+                  <button onclick="addDeliveryTime('${c.code}', 10)" class="flex-1 py-1.5 rounded-lg bg-dark-700 hover:bg-amber-500/20 text-amber-300 border border-dark-600 text-[11px] font-bold transition-colors">+10分</button>
+                  <input type="number" id="eta-input-${c.code}" min="1" max="180" value="${c.etaMinutes || 15}" class="w-14 bg-dark-800 border border-dark-600 rounded-lg px-2 py-1 text-[11px] text-white text-center outline-none">
+                  <button onclick="setCustomDeliveryTime('${c.code}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition-colors">設定</button>
+                </div>
+              </div>
+
+              <!-- QRコード直接表示 -->
+              <div class="bg-white p-2.5 rounded-xl flex items-center justify-center mx-auto w-fit shadow-inner mb-2">
+                <div id="delivery-qr-${idx}"></div>
+              </div>
+              <p class="text-[11px] text-slate-400 text-center">QRまたは番号を入力すると注文が完了して消えます</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-dark-600/60">
+              <button onclick="openQRModal('${c.code}')" class="px-3 py-2 rounded-xl bg-dark-700 hover:bg-dark-600 border border-dark-600 text-xs font-bold text-white transition-colors flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-expand"></i>
+                <span>QR拡大</span>
+              </button>
+              <button onclick="fillCode('${c.code}'); switchTab('redeem');" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-check"></i>
+                <span>配達完了へ</span>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      deliveries.forEach((c, idx) => {
+        const el = document.getElementById(`delivery-qr-${idx}`);
+        if (!el) return;
+        try {
+          new QRCode(el, {
+            text: buildRedeemURL(c.code),
+            width: 120,
+            height: 120,
+            colorDark: '#0a0a0f',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        } catch (e) {
+          el.innerHTML = '<span class="text-xs text-rose-500">QRエラー</span>';
+        }
+      });
+    }
+
+    function renderPublicGrid() {
+      const grid = document.getElementById('public-grid');
+      const empty = document.getElementById('public-empty');
+      const publicCodes = codes.filter(c => c.isPublic);
+
+      if (publicCodes.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      grid.innerHTML = publicCodes.map((c, idx) => {
+        const statusBadge = c.used
+          ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-700 text-slate-400">使用済み</span>`
+          : (c.isOrder && c.deliveryStatus === 'accepted'
+              ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">配達中</span>`
+              : `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">未使用</span>`);
+
+        const orderTag = c.isOrder
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 mr-1"><i class="fa-solid fa-bell-concierge"></i>注文</span>`
+          : '';
+
+        const acceptBtn = (c.isOrder && !c.used && c.deliveryStatus !== 'accepted')
+          ? `<button onclick="acceptOrder('${c.code}')" class="w-full mb-2 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-dark-900 text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5"><i class="fa-solid fa-truck-fast"></i><span>受け入れる（配達へ）</span></button>`
+          : '';
+
+        return `
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-lg">
+            <div>
+              <div class="flex items-start justify-between gap-2 mb-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-11 h-11 rounded-xl bg-dark-900 border border-dark-600 flex items-center justify-center shrink-0 overflow-hidden">
+                    ${renderIconHTML(c.icon, 'w-full h-full object-cover', 'text-2xl')}
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-bold text-white text-sm truncate">${orderTag}${c.name}</h3>
+                    <p class="font-mono text-xs text-indigo-300 font-bold mt-0.5">${c.code}</p>
+                  </div>
+                </div>
+                ${statusBadge}
+              </div>
+
+              <!-- QRコード直接表示 -->
+              <div class="bg-white p-3 rounded-xl flex items-center justify-center mx-auto w-fit shadow-inner mb-3">
+                <div id="public-qr-${idx}"></div>
+              </div>
+              <p class="text-xs text-slate-400 text-center line-clamp-2">${c.desc || 'QRコードまたは番号で引き換えできます'}</p>
+            </div>
+
+            <div class="pt-2 border-t border-dark-600/60">
+              ${acceptBtn}
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="openQRModal('${c.code}')" class="px-3 py-2 rounded-xl bg-dark-700 hover:bg-dark-600 border border-dark-600 text-xs font-bold text-white transition-colors flex items-center justify-center gap-1.5">
+                  <i class="fa-solid fa-expand"></i>
+                  <span>拡大・保存</span>
+                </button>
+                <button onclick="fillCode('${c.code}'); switchTab('redeem');" ${c.used ? 'disabled' : ''} class="px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${c.used ? 'bg-dark-700 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}">
+                  <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                  <span>${c.used ? '使用済み' : '入力して使う'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 各カードのQRコードを描画
+      publicCodes.forEach((c, idx) => {
+        const el = document.getElementById(`public-qr-${idx}`);
+        if (!el) return;
+        try {
+          new QRCode(el, {
+            text: buildRedeemURL(c.code),
+            width: 140,
+            height: 140,
+            colorDark: '#0a0a0f',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        } catch (e) {
+          el.innerHTML = '<span class="text-xs text-rose-500">QRエラー</span>';
+        }
+      });
+    }
+
+    function renderSampleHints() {
+      const container = document.getElementById('sample-hints');
+      const unused = codes.filter(c => !c.used && c.isPublic).slice(0, 4);
+      if (unused.length === 0) {
+        container.innerHTML = `<span class="text-xs text-slate-500">公開中の未使用コードがありません。「管理・発行」タブで設定してください。</span>`;
+        return;
+      }
+      container.innerHTML = unused.map(c => `
+        <button type="button" onclick="fillCode('${c.code}')" class="px-2.5 py-1.5 rounded-lg bg-dark-900 hover:bg-dark-700 border border-dark-600 hover:border-indigo-500/60 transition-all flex items-center gap-1.5 group">
+          <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+          <span class="font-mono text-xs text-slate-300 group-hover:text-white">${c.code}</span>
+        </button>
+      `).join('');
+    }
+
+    function fillCode(code) {
+      const input = document.getElementById('code-input');
+      input.value = code;
+      input.focus();
+    }
+
+    function renderInventory() {
+      const grid = document.getElementById('inventory-grid');
+      const empty = document.getElementById('inventory-empty');
+
+      if (inventory.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      grid.innerHTML = inventory.map(item => `
+        <div class="bg-dark-800 border border-dark-600 hover:border-indigo-500/60 rounded-2xl p-5 flex flex-col justify-between transition-all hover:-translate-y-1">
+          <div>
+            <div class="flex items-center justify-end mb-2">
+              <span class="text-[11px] text-slate-500 font-mono">${item.acquiredAt}</span>
+            </div>
+            <div class="flex items-center gap-4 mb-3">
+              <div class="w-14 h-14 rounded-xl bg-dark-900 border border-dark-600 flex items-center justify-center shrink-0 overflow-hidden">
+                ${renderIconHTML(item.icon, 'w-full h-full object-cover', 'text-3xl')}
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-bold text-white text-base truncate">${item.name}</h3>
+                <p class="font-mono text-[11px] text-indigo-300 mt-0.5">${item.code}</p>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400 leading-relaxed">${item.desc || '説明なし'}</p>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderAdminTable() {
+      const tbody = document.getElementById('codes-table-body');
+      if (codes.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-slate-500 text-sm">発行済みのコードはありません</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = codes.map(c => {
+        const statusBadge = c.used
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-700 text-slate-400">使用済み</span>`
+          : `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">未使用</span>`;
+
+        const publicBtn = c.isPublic
+          ? `<button onclick="toggleCodePublic('${c.code}')" title="クリックして非公開にする" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/30 transition-colors"><i class="fa-solid fa-eye"></i>公開</button>`
+          : `<button onclick="toggleCodePublic('${c.code}')" title="クリックして公開する" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-dark-700 text-slate-400 border border-dark-600 hover:text-white transition-colors"><i class="fa-solid fa-eye-slash"></i>非公開</button>`;
+
+        return `
+          <tr class="hover:bg-dark-700/40 transition-colors">
+            <td class="py-3 px-2 font-mono text-xs font-bold text-white whitespace-nowrap">${c.code}</td>
+            <td class="py-3 px-2">
+              <div class="flex items-center gap-2">
+                <span class="text-base">${c.icon.startsWith('http') ? '🖼️' : c.icon}</span>
+                <div class="text-xs font-semibold text-slate-200">${c.name}</div>
+              </div>
+            </td>
+            <td class="py-3 px-2 whitespace-nowrap">${publicBtn}</td>
+            <td class="py-3 px-2 whitespace-nowrap">${statusBadge}</td>
+            <td class="py-3 px-2 text-right whitespace-nowrap space-x-1">
+              <button onclick="openQRModal('${c.code}')" title="QRコード表示" class="p-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 transition-colors">
+                <i class="fa-solid fa-qrcode"></i>
+              </button>
+              <button onclick="copyText('${c.code}')" title="コピー" class="p-1.5 rounded-lg bg-dark-700 hover:bg-indigo-600 text-slate-300 hover:text-white transition-colors">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+              ${c.used ? `
+              <button onclick="resetCodeStatus('${c.code}')" title="未使用に戻す" class="p-1.5 rounded-lg bg-dark-700 hover:bg-amber-600 text-slate-300 hover:text-white transition-colors">
+                <i class="fa-solid fa-rotate-left"></i>
+              </button>` : ''}
+              <button onclick="deleteCode('${c.code}')" title="削除" class="p-1.5 rounded-lg bg-dark-700 hover:bg-rose-600 text-slate-300 hover:text-white transition-colors">
+                <i class="fa-regular fa-trash-can"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    let toastTimer;
+    function showToast(msg, type = 'success') {
+      const toast = document.getElementById('toast');
+      const icon = document.getElementById('toast-icon');
+      document.getElementById('toast-msg').textContent = msg;
+      icon.className = type === 'error'
+        ? 'fa-solid fa-circle-exclamation text-rose-400'
+        : 'fa-solid fa-check-circle text-emerald-400';
+
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('translate-y-20', 'opacity-0');
+      }, 2500);
+    }
+  </script>
+</body>
+</html>
